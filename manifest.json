@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "io.github.vvb2060.ims.luoka",
   "name": "ImsClone",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "Replica of vvb2060/Ims: enables VoIMS opt-in and overrides CarrierConfig for VoLTE/VoWiFi/VoNR/5G.",
   "author": "ImsClone",
   "entry": "main.py",
