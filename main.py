@@ -369,7 +369,7 @@ def _override_config(sub_ids):
             radio.override_carrier_config(sub_id, values, persistent)
         except Exception as exc:
             msg = str(exc)
-            if "SecurityException" in msg:
+            if "SecurityException" in msg or "InvocationTargetException" in msg:
                 log.warn("overrideConfig failed for subId " + str(sub_id) + ": " + msg)
                 if persistent:
                     persistent = False
