@@ -261,7 +261,10 @@ def _format_value(value):
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, list):
-        return "[" + ", ".join(str(x) for x in value) + "]"
+        parts = []
+        for x in value:
+            parts.append(str(x))
+        return "[" + ", ".join(parts) + "]"
     return str(value)
 
 
