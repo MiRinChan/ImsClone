@@ -124,12 +124,11 @@ def _show_volte():
     return result
 
 
-def _get_config_version(sub_id):
+def _open_carrier_config_bundle(sub_id):
     carrier_binder = None
     stub = None
     loader = None
     bundle = None
-    result = 0
     err = None
     try:
         carrier_binder = binder.service("carrier_config")
@@ -149,14 +148,28 @@ def _get_config_version(sub_id):
                 last_err = exc
         if last_err is not None:
             raise last_err
+    except Exception as exc:
+        err = exc
+    _release(loader)
+    _release(stub)
+    _release(carrier_binder)
+    if err is not None:
+        _release(bundle)
+        raise err
+    return bundle
+
+
+def _get_config_version(sub_id):
+    bundle = None
+    result = 0
+    err = None
+    try:
+        bundle = _open_carrier_config_bundle(sub_id)
         if bundle is not None:
             result = int(bundle.getInt(CONFIG_VERSION_KEY, 0))
     except Exception as exc:
         err = exc
     _release(bundle)
-    _release(loader)
-    _release(stub)
-    _release(carrier_binder)
     if err is not None:
         raise err
     return result
@@ -176,47 +189,169 @@ def _need_override(sub_ids):
     return False
 
 
-def _build_carrier_config():
+_CARRIER_CONFIG_SPEC = (
+    ("KEY_SHOW_IMS_REGISTRATION_STATUS_BOOL", None, "bool", True),
+    ("KEY_CARRIER_VOLTE_AVAILABLE_BOOL", None, "bool", True),
+    ("KEY_CARRIER_SUPPORTS_SS_OVER_UT_BOOL", None, "bool", True),
+    ("KEY_CARRIER_VT_AVAILABLE_BOOL", None, "bool", True),
+    ("KEY_CARRIER_CROSS_SIM_IMS_AVAILABLE_BOOL", None, "bool", True),
+    ("KEY_ENABLE_CROSS_SIM_CALLING_ON_OPPORTUNISTIC_DATA_BOOL", None, "bool", True),
+    ("KEY_CARRIER_WFC_IMS_AVAILABLE_BOOL", None, "bool", True),
+    ("KEY_CARRIER_WFC_SUPPORTS_WIFI_ONLY_BOOL", None, "bool", True),
+    ("KEY_EDITABLE_WFC_MODE_BOOL", None, "bool", True),
+    ("KEY_EDITABLE_WFC_ROAMING_MODE_BOOL", None, "bool", True),
+    ("KEY_SHOW_WIFI_CALLING_ICON_IN_STATUS_BAR_BOOL", None, "bool", True),
+    ("KEY_WFC_SPN_FORMAT_IDX_INT", None, "int", 6),
+    ("KEY_EDITABLE_ENHANCED_4G_LTE_BOOL", None, "bool", True),
+    ("KEY_HIDE_ENHANCED_4G_LTE_BOOL", None, "bool", False),
+    ("KEY_HIDE_LTE_PLUS_DATA_ICON_BOOL", None, "bool", False),
+    ("KEY_VONR_ENABLED_BOOL", None, "bool", True),
+    ("KEY_VONR_SETTING_VISIBILITY_BOOL", None, "bool", True),
+    ("KEY_CARRIER_NR_AVAILABILITIES_INT_ARRAY", None, "nr_array", None),
+    ("KEY_5G_NR_SSRSRP_THRESHOLDS_INT_ARRAY", None, "int_array", [-128, -118, -108, -98]),
+    (None, CONFIG_VERSION_KEY, "int", CONFIG_VERSION),
+)
+
+
+def _resolve_config_entries():
     ccm = java.class_("android.telephony.CarrierConfigManager")
-    result = None
+    entries = []
     err = None
     try:
         nsa = int(ccm.field("CARRIER_NR_AVAILABILITY_NSA"))
         sa = int(ccm.field("CARRIER_NR_AVAILABILITY_SA"))
-        result = {
-            str(ccm.field("KEY_SHOW_IMS_REGISTRATION_STATUS_BOOL")): True,
-            str(ccm.field("KEY_CARRIER_VOLTE_AVAILABLE_BOOL")): True,
-            str(ccm.field("KEY_CARRIER_SUPPORTS_SS_OVER_UT_BOOL")): True,
-            str(ccm.field("KEY_CARRIER_VT_AVAILABLE_BOOL")): True,
-            str(ccm.field("KEY_CARRIER_CROSS_SIM_IMS_AVAILABLE_BOOL")): True,
-            str(ccm.field("KEY_ENABLE_CROSS_SIM_CALLING_ON_OPPORTUNISTIC_DATA_BOOL")): True,
-            str(ccm.field("KEY_CARRIER_WFC_IMS_AVAILABLE_BOOL")): True,
-            str(ccm.field("KEY_CARRIER_WFC_SUPPORTS_WIFI_ONLY_BOOL")): True,
-            str(ccm.field("KEY_EDITABLE_WFC_MODE_BOOL")): True,
-            str(ccm.field("KEY_EDITABLE_WFC_ROAMING_MODE_BOOL")): True,
-            str(ccm.field("KEY_SHOW_WIFI_CALLING_ICON_IN_STATUS_BAR_BOOL")): True,
-            str(ccm.field("KEY_WFC_SPN_FORMAT_IDX_INT")): {"__type__": "int", "value": 6},
-            str(ccm.field("KEY_EDITABLE_ENHANCED_4G_LTE_BOOL")): True,
-            str(ccm.field("KEY_HIDE_ENHANCED_4G_LTE_BOOL")): False,
-            str(ccm.field("KEY_HIDE_LTE_PLUS_DATA_ICON_BOOL")): False,
-            str(ccm.field("KEY_VONR_ENABLED_BOOL")): True,
-            str(ccm.field("KEY_VONR_SETTING_VISIBILITY_BOOL")): True,
-            str(ccm.field("KEY_CARRIER_NR_AVAILABILITIES_INT_ARRAY")): {
-                "__type__": "int_array",
-                "value": [nsa, sa],
-            },
-            str(ccm.field("KEY_5G_NR_SSRSRP_THRESHOLDS_INT_ARRAY")): {
-                "__type__": "int_array",
-                "value": [-128, -118, -108, -98],
-            },
-            CONFIG_VERSION_KEY: {"__type__": "int", "value": CONFIG_VERSION},
-        }
+        for field_name, literal_key, kind, value in _CARRIER_CONFIG_SPEC:
+            key = str(ccm.field(field_name)) if field_name is not None else literal_key
+            display_name = field_name if field_name is not None else literal_key
+            if kind == "nr_array":
+                actual_value = [nsa, sa]
+                actual_kind = "int_array"
+            else:
+                actual_value = value
+                actual_kind = kind
+            entries.append({
+                "name": display_name,
+                "key": key,
+                "kind": actual_kind,
+                "value": actual_value,
+            })
     except Exception as exc:
         err = exc
     _release(ccm)
     if err is not None:
         raise err
+    return entries
+
+
+def _build_carrier_config():
+    result = {}
+    for entry in _resolve_config_entries():
+        kind = entry["kind"]
+        value = entry["value"]
+        if kind == "bool":
+            result[entry["key"]] = bool(value)
+        elif kind == "int":
+            result[entry["key"]] = {"__type__": "int", "value": int(value)}
+        elif kind == "int_array":
+            result[entry["key"]] = {"__type__": "int_array", "value": list(value)}
     return result
+
+
+def _format_value(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        return "[" + ", ".join(str(x) for x in value) + "]"
+    return str(value)
+
+
+def _read_bundle_value(bundle, key, kind, arrays_cls):
+    if bundle is None:
+        return None
+    if kind == "bool":
+        return bool(bundle.getBoolean(key))
+    if kind == "int":
+        return int(bundle.getInt(key))
+    if kind == "int_array":
+        arr = None
+        text = None
+        err = None
+        try:
+            arr = bundle.getIntArray(key)
+            if arr is None:
+                text = "null"
+            else:
+                text = str(arrays_cls.toString(arr))
+        except Exception as exc:
+            err = exc
+        _release(arr)
+        if err is not None:
+            raise err
+        return text
+    return None
+
+
+def _read_config_entries_state(sub_ids):
+    entries = []
+    entries_error = None
+    try:
+        entries = _resolve_config_entries()
+    except Exception as exc:
+        entries_error = str(exc)
+        return [], entries_error
+
+    bundles = []
+    arrays_cls = None
+    if sub_ids:
+        try:
+            arrays_cls = java.class_("java.util.Arrays")
+        except Exception:
+            arrays_cls = None
+        for sub_id in sub_ids:
+            bundle = None
+            try:
+                bundle = _open_carrier_config_bundle(sub_id)
+            except Exception:
+                bundle = None
+            bundles.append((sub_id, bundle))
+
+    items = []
+    for entry in entries:
+        target = entry["value"]
+        target_str = _format_value(target)
+        observed = []
+        all_match = bool(bundles)
+        for sub_id, bundle in bundles:
+            if bundle is None:
+                observed.append("sub " + str(sub_id) + ": ?")
+                all_match = False
+                continue
+            try:
+                current = _read_bundle_value(bundle, entry["key"], entry["kind"], arrays_cls)
+                if entry["kind"] == "int_array":
+                    matched = str(current) == target_str
+                    cur_str = str(current)
+                else:
+                    matched = current == target
+                    cur_str = _format_value(current)
+                if not matched:
+                    all_match = False
+                observed.append("sub " + str(sub_id) + ": " + cur_str)
+            except Exception:
+                all_match = False
+                observed.append("sub " + str(sub_id) + ": ?")
+        items.append({
+            "name": entry["name"],
+            "key": entry["key"],
+            "target": target_str,
+            "observed": observed,
+            "matched": all_match if bundles else None,
+        })
+
+    for _, bundle in bundles:
+        _release(bundle)
+    _release(arrays_cls)
+    return items, None
 
 
 def _override_config(sub_ids):
@@ -292,11 +427,14 @@ def _collect_status():
             if not item["ok"]:
                 need_ov = True
                 break
+    config_items, config_items_error = _read_config_entries_state(sub_ids)
     return {
         "voims": voims,
         "subs": subs,
         "sub_error": sub_error,
         "need_override": need_ov,
+        "config_items": config_items,
+        "config_items_error": config_items_error,
     }
 
 
@@ -380,14 +518,7 @@ def _format_last_run(last_run, zh):
 
 
 def _render_view(status, last_run, zh, running_busy=False):
-    nodes = [
-        ui.Banner(
-            "ImsClone",
-            "vvb2060/Ims 1:1 Luoka 脚本 (config v" + str(CONFIG_VERSION) + ")"
-            if zh
-            else "vvb2060/Ims 1:1 Luoka script (config v" + str(CONFIG_VERSION) + ")",
-        )
-    ]
+    nodes = []
 
     banner = _format_last_run(last_run, zh)
     if banner is not None:
@@ -435,6 +566,31 @@ def _render_view(status, last_run, zh, running_busy=False):
                 ui.ListItem(
                     "sub_" + str(sub_id),
                     ("订阅 " if zh else "Sub ") + str(sub_id),
+                    subtitle=sub_text,
+                    trailing=trailing,
+                )
+            )
+
+    nodes.append(ui.Section("修改的选项" if zh else "Overridden Options"))
+    if status["config_items_error"]:
+        nodes.append(ui.StatusBanner(str(status["config_items_error"]), is_error=True))
+    else:
+        for idx, item in enumerate(status["config_items"]):
+            target_label = ("目标：" if zh else "Target: ") + item["target"]
+            if item["observed"]:
+                sub_text = target_label + " · " + " / ".join(item["observed"])
+            else:
+                sub_text = target_label
+            if item["matched"] is True:
+                trailing = "✓ " + item["target"]
+            elif item["matched"] is False:
+                trailing = "✗ " + item["target"]
+            else:
+                trailing = item["target"]
+            nodes.append(
+                ui.ListItem(
+                    "cfg_" + str(idx),
+                    item["name"],
                     subtitle=sub_text,
                     trailing=trailing,
                 )
